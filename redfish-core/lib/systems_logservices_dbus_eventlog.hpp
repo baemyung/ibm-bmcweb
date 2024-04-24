@@ -74,8 +74,8 @@ inline void handleSystemsDBusEventLogEntryGet(
     }
 
     eventlog_utils::dBusEventLogEntryGet(
-        asyncResp, eventlog_utils::LogServiceParentCollection::Systems,
-        entryId);
+        asyncResp, "EventLog", false,
+        eventlog_utils::LogServiceParentCollection::Systems, entryId);
 }
 
 inline void handleSystemsDBusEventLogEntryPatch(
@@ -157,7 +157,8 @@ inline void handleSystemsDBusLogServiceActionsClear(
 }
 
 inline void handleSystemsDBusEventLogEntryDownloadGet(
-    crow::App& app, const crow::Request& req,
+    crow::App& app, const std::string& dumpType, bool hidden,
+    const crow::Request& req,
     const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
     const std::string& systemName, const std::string& entryId)
 {
@@ -186,7 +187,60 @@ inline void handleSystemsDBusEventLogEntryDownloadGet(
         return;
     }
 
-    eventlog_utils::downloadEventLogEntry(asyncResp, entryId, "System");
+    redfish::error_log_utils::getHiddenPropertyValue(
+        asyncResp, entryId,
+        [asyncResp, entryId, systemName, dumpType,
+         hidden](const std::optional<bool>& hiddenPropVal) {
+            if (hiddenPropVal.value_or(!hidden) != hidden)
+            {
+                messages::resourceNotFound(asyncResp->res, "LogEntry", entryId);
+                return;
+            }
+            eventlog_utils::downloadEventLogEntry(asyncResp, entryId, dumpType);
+        });
+}
+
+inline void handleDBusEventLogEntryDownloadPelJson(
+    App& app, const crow::Request& req,
+    const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+    const std::string& systemName, const std::string& param)
+{
+    if (!redfish::setUpRedfishRoute(app, req, asyncResp))
+    {
+        return;
+    }
+    if constexpr (BMCWEB_EXPERIMENTAL_REDFISH_MULTI_COMPUTER_SYSTEM)
+    {
+        // Option currently returns no systems.  TBD
+        messages::resourceNotFound(asyncResp->res, "ComputerSystem",
+                                   systemName);
+        return;
+    }
+    if (systemName != BMCWEB_REDFISH_SYSTEM_URI_NAME)
+    {
+        messages::resourceNotFound(asyncResp->res, "ComputerSystem",
+                                   systemName);
+        return;
+    }
+
+    std::string entryID = param;
+    dbus::utility::escapePathForDbus(entryID);
+
+    redfish::error_log_utils::getHiddenPropertyValue(
+        asyncResp, entryID,
+        // ast-grep-ignore: long-lambda
+        [asyncResp, entryID](const std::optional<bool>& hiddenPropVal) {
+            if (hiddenPropVal.value_or(true))
+            {
+                messages::resourceNotFound(asyncResp->res, "LogEntry", entryID);
+                return;
+            }
+            boost::urls::url urlLogEntryPrefix = boost::urls::format(
+                "/redfish/v1/Systems/{}/LogServices/EventLog/Entries",
+                BMCWEB_REDFISH_SYSTEM_URI_NAME);
+            error_log_utils::displayOemPelAttachment(
+                asyncResp, urlLogEntryPrefix, entryID);
+        });
 }
 
 inline void requestRoutesSystemsDBusEventLog(App& app)
@@ -228,7 +282,15 @@ inline void requestRoutesSystemsDBusEventLog(App& app)
         app,
         "/redfish/v1/Systems/<str>/LogServices/EventLog/Entries/<str>/attachment/")
         .privileges(redfish::privileges::getLogEntry)
+        .methods(boost::beast::http::verb::get)(
+            std::bind_front(handleSystemsDBusEventLogEntryDownloadGet,
+                            std::ref(app), "System", false));
+
+    BMCWEB_ROUTE(
+        app,
+        "/redfish/v1/Systems/<str>/LogServices/EventLog/Entries/<str>/OemPelAttachment/")
+        .privileges(redfish::privileges::getLogEntry)
         .methods(boost::beast::http::verb::get)(std::bind_front(
-            handleSystemsDBusEventLogEntryDownloadGet, std::ref(app)));
+            handleDBusEventLogEntryDownloadPelJson, std::ref(app)));
 }
 } // namespace redfish
