@@ -3,6 +3,7 @@ schemas_to_install = {
     'OpenBMCAccountService': 'v1_0_0',
     'OpenBMCAssembly': 'v1_0_0',
     'OpenBMCManager': 'v1_1_0',
+    'OpenBMCLogEntry': 'v1_1_0',
 }
 
 # Mapping from option key name to schemas that should be installed if that option is enabled
